@@ -1,6 +1,7 @@
 import express from "express";
 import { usersRepo } from "./db.js";
 import { requestLogger } from "./middleware/requestLogger.js";
+import { ping } from "./routes/diagnostics.js";
 
 export const app = express();
 app.use(requestLogger);
@@ -22,6 +23,8 @@ app.get("/api/users/:id", async (req, res) => {
   }
   res.json(user);
 });
+
+app.get("/api/diagnostics/ping", ping);
 
 if (process.env.NODE_ENV !== "test") {
   const port = Number(process.env.PORT ?? 3000);
