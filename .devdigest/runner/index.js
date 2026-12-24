@@ -23479,7 +23479,12 @@ const FindingRecord = Finding.extend({
 const ReviewRecord = types_objectType({
     id: types_stringType(),
     pr_id: types_stringType(),
+    /**
+     * Finding attribution: every finding of this review belongs to this agent run.
+     * Shared contract, also read by the Export to CI feature.
+     */
     agent_id: types_stringType().nullable(),
+    /** See `agent_id`: the agent run that produced this review's findings. */
     run_id: types_stringType().nullable(),
     agent_name: types_stringType().nullish(),
     kind: types_enumType(['summary', 'review']),
@@ -23507,6 +23512,8 @@ const ReviewRunResponse = types_objectType({
     pr_id: types_stringType(),
     runs: types_arrayType(ReviewRunTarget),
     reviews: types_arrayType(ReviewRecord),
+    /** Set only for `agentIds` requests; absent for the legacy `{agentId}` / `{all}` bodies. */
+    multi_run_id: types_stringType().optional(),
 });
 /** Intent persisted for a PR (the Intent plus the pr_id it scopes). */
 const PrIntentRecord = Intent.extend({ pr_id: types_stringType() });
@@ -23851,6 +23858,7 @@ const Agent = types_objectType({
         runs: types_numberType().int(),
         accept_rate: types_numberType().nullable(),
         avg_cost_usd: types_numberType().nullable(),
+        avg_duration_ms: types_numberType().nullable(),
     })
         .optional(),
 });
@@ -24330,6 +24338,11 @@ const IndexStatus = types_objectType({
 const RunRequest = types_objectType({
     agentId: types_stringType().optional(),
     all: types_booleanType().optional(),
+    /**
+     * Multi-agent run: the chosen agents. When present it wins over `agentId` / `all`.
+     * Emptiness and duplicates are validated in the service (400 `invalid_run_request`).
+     */
+    agentIds: types_arrayType(types_stringType()).optional(),
 });
 // ---- Structured API error envelope (returned by the API; UX taxonomy is FE) ----
 const ApiErrorBody = types_objectType({
@@ -24788,8 +24801,17 @@ const CiResultArtifact = types_objectType({
     cost_usd: types_numberType().nullable(),
     duration_ms: types_numberType().int().nullish(),
     agent: types_stringType(),
+    /** Runner version. */
     version: types_stringType().nullish(),
     pr_number: types_numberType().int().nullish(),
+    // Run provenance (PDF L07 p.24: manifest version, model, dependencies). Optional, so artifacts from runners
+    // exported before these fields existed still validate.
+    /** Model the runner actually called (from the manifest). */
+    model: types_stringType().max(200).nullish(),
+    /** sha256 (hex) of the manifest file the run used — identifies the manifest version. */
+    manifest_sha: types_stringType().regex(/^[0-9a-f]{64}$/).nullish(),
+    /** Node.js version of the CI job (`process.version`). */
+    node_version: types_stringType().max(40).nullish(),
 });
 // --- Export to CI (SPEC-09): wizard / install / pull-ingest contracts -------
 const CiPostAs = types_enumType(['github_review', 'pr_comment', 'none']);
@@ -24833,6 +24855,11 @@ const CiRunRow = types_objectType({
     duration_ms: types_numberType().int().nullable(),
     job_url: types_stringType().nullable(),
     head_sha: types_stringType().nullable(),
+    /** Run provenance from the artifact (PDF L07 p.24); null for runs stored before it or without a result. */
+    model: types_stringType().nullable(),
+    runner_version: types_stringType().nullable(),
+    node_version: types_stringType().nullable(),
+    manifest_sha: types_stringType().nullable(),
 });
 const CiRunsQuery = types_objectType({
     agent_id: types_stringType().uuid().optional(),
@@ -24874,14 +24901,13 @@ const HookScanResult = types_objectType({
 ;// CONCATENATED MODULE: ../server/src/vendor/shared/contracts/observability.ts
 
 
+
 /**
  * A5 — Observability / Multi-agent contracts (L07).
  *
- * These are NEW contracts (A5 owns this file; the barrel re-exports it). They
- * sit alongside A2's `review-api.ts`:
- *   - MultiAgentRun        the response of POST /pulls/:id/multi-agent-run
+ *   - MultiAgentRun        response of GET /multi-agent-runs/latest and /multi-agent-runs/:id
  *   - AgentColumn          one agent's column in the multi-agent view
- *   - Conflict / ConflictTake  where agents disagree on the same file:line
+ *   - FindingGroup         findings several agents reported on the same place, with per-agent takes
  *   - AgentStats           per-agent quality aggregates (GET /agents/:id/stats)
  *   - CuratorResult        the cross-session memory curator outcome
  *
@@ -24890,61 +24916,58 @@ const HookScanResult = types_objectType({
 // ---------------------------------------------------------------------------
 // Multi-Agent Review
 // ---------------------------------------------------------------------------
-/** A finding as surfaced in a multi-agent column (subset of FindingRecord). */
-const AgentColumnFinding = types_objectType({
-    id: types_stringType(),
-    severity: Severity,
-    category: types_stringType(),
-    title: types_stringType(),
-    file: types_stringType(),
-    start_line: types_numberType().int(),
-    kind: types_stringType().nullish(),
+/** A finding of a multi-run, attributed to the agent run that produced it. */
+const MultiRunFinding = FindingRecord.extend({
+    run_id: types_stringType(),
+    agent_id: types_stringType().nullable(),
+    agent_name: types_stringType(),
 });
 /** One agent's result column in the multi-agent review. */
 const AgentColumn = types_objectType({
     run_id: types_stringType(),
-    agent_id: types_stringType(),
+    agent_id: types_stringType().nullable(),
     agent_name: types_stringType(),
     provider: types_stringType().nullable(),
     model: types_stringType().nullable(),
-    status: types_enumType(['done', 'failed', 'running']),
+    status: types_enumType(['running', 'done', 'failed', 'cancelled']),
+    error: types_stringType().nullable(),
     verdict: types_stringType().nullable(),
     score: types_numberType().int().nullable(),
     summary: types_stringType().nullable(),
     duration_ms: types_numberType().int().nullable(),
     cost_usd: types_numberType().nullable(),
-    findings: types_arrayType(AgentColumnFinding),
+    tokens_in: types_numberType().int().nullable(),
+    tokens_out: types_numberType().int().nullable(),
+    findings: types_arrayType(MultiRunFinding),
 });
-/** One agent's stance on a contended file:line. */
-const ConflictTake = types_objectType({
-    agent_id: types_stringType(),
-    persona: types_stringType(),
-    /** Severity if the agent flagged it, or 'ignored' when it did not. */
-    verdict: types_unionType([Severity, types_literalType('ignored')]),
-    note: types_stringType(),
+/** One agent's stance on a finding group. */
+const GroupTake = types_objectType({
+    run_id: types_stringType(),
+    agent_id: types_stringType().nullable(),
+    agent_name: types_stringType(),
+    take: types_unionType([Severity, types_literalType('did_not_flag'), types_literalType('run_failed')]),
 });
-/**
- * A conflict = a file:line that at least one agent flagged and at least one
- * other agent (that also reviewed) did NOT, OR where agents assigned divergent
- * severities. Computed from persisted findings; not stored.
- */
-const Conflict = types_objectType({
+/** Findings of different agents judged to be about the same place. Computed, not stored. */
+const FindingGroup = types_objectType({
     file: types_stringType(),
-    line: types_numberType().int(),
+    start_line: types_numberType().int(),
+    end_line: types_numberType().int(),
     title: types_stringType(),
-    takes: types_arrayType(ConflictTake),
+    members: types_arrayType(MultiRunFinding),
+    takes: types_arrayType(GroupTake),
 });
-/** Response of POST /pulls/:id/multi-agent-run and GET /pulls/:id/multi-agent. */
+/** Response of GET /multi-agent-runs/latest and GET /multi-agent-runs/:id. */
 const MultiAgentRun = types_objectType({
     id: types_stringType(),
     pr_id: types_stringType(),
-    pr_number: types_numberType().int().nullish(),
+    pr_number: types_numberType().int(),
+    pr_title: types_stringType(),
     ran_at: types_stringType(),
     agent_count: types_numberType().int(),
-    total_duration_ms: types_numberType().int(),
+    total_duration_ms: types_numberType().int().nullable(),
     total_cost_usd: types_numberType().nullable(),
     columns: types_arrayType(AgentColumn),
-    conflicts: types_arrayType(Conflict),
+    groups: types_arrayType(FindingGroup),
 });
 // ---------------------------------------------------------------------------
 // Per-agent Stats (GET /agents/:id/stats)
@@ -35571,6 +35594,8 @@ function isNonTextOutput(id, outputModalities) {
 // CI runner and the server's openrouter path. Owns session grouping + guards.
 
 
+;// CONCATENATED MODULE: external "node:crypto"
+const external_node_crypto_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("node:crypto");
 // EXTERNAL MODULE: ./node_modules/.pnpm/yaml@2.9.0/node_modules/yaml/dist/index.js
 var dist = __nccwpck_require__(84);
 ;// CONCATENATED MODULE: ./src/errors.ts
@@ -35589,6 +35614,7 @@ class RunnerError extends Error {
 }
 
 ;// CONCATENATED MODULE: ./src/manifest.ts
+
 
 
 
@@ -35616,6 +35642,9 @@ function findManifestPath(devdigestDir, deps = {}) {
 }
 /** Read, parse, and Zod-validate the manifest at `manifestPath` (AC-20). */
 function loadAgentManifest(manifestPath, deps = {}) {
+    return readAgentManifest(manifestPath, deps).manifest;
+}
+function readAgentManifest(manifestPath, deps) {
     const readFile = deps.readFile ?? external_node_fs_namespaceObject.readFileSync;
     let raw;
     try {
@@ -35638,12 +35667,15 @@ function loadAgentManifest(manifestPath, deps = {}) {
             .join('; ');
         throw new RunnerError(`Agent manifest at ${manifestPath} failed validation: ${issues}`);
     }
-    return result.data;
+    return { manifest: result.data, sha256: (0,external_node_crypto_namespaceObject.createHash)('sha256').update(raw).digest('hex') };
 }
 /** Convenience: locate + load + validate in one call. */
 function loadManifest(devdigestDir, deps = {}) {
-    const manifestPath = findManifestPath(devdigestDir, deps);
-    return loadAgentManifest(manifestPath, deps);
+    return loadManifestWithSha(devdigestDir, deps).manifest;
+}
+/** Locate + load + validate, also returning the manifest file's sha256 (run provenance, PDF L07 p.24). */
+function loadManifestWithSha(devdigestDir, deps = {}) {
+    return readAgentManifest(findManifestPath(devdigestDir, deps), deps);
 }
 
 ;// CONCATENATED MODULE: ./src/skills.ts
@@ -35930,7 +35962,7 @@ async function postPrComment(ctx, token, body, fetchImpl = fetch) {
 
 
 /** Runner version string embedded in every artifact (informational only). */
-const RUNNER_VERSION = '1';
+const RUNNER_VERSION = '2';
 function artifact_severityCounts(findings) {
     const counts = { critical: 0, warning: 0, suggestion: 0 };
     for (const f of findings) {
@@ -35961,6 +35993,9 @@ function buildResultArtifact(input) {
         agent: input.agent,
         version: RUNNER_VERSION,
         pr_number: input.prNumber,
+        model: input.model,
+        manifest_sha: input.manifestSha,
+        node_version: input.nodeVersion,
     };
     const result = CiResultArtifact.safeParse(candidate);
     if (!result.success) {
@@ -35990,7 +36025,7 @@ async function runCi(deps) {
     const fetchDiffImpl = deps.fetchDiff ?? fetchPrDiff;
     try {
         // 1. Load + validate the manifest BEFORE it is used for anything (AC-20).
-        const manifest = loadManifest(deps.devdigestDir, { readFile, readDir });
+        const { manifest, sha256: manifestSha } = loadManifestWithSha(deps.devdigestDir, { readFile, readDir });
         const skills = loadSkillBodies(deps.devdigestDir, manifest.skills, readFile);
         // 2. Resolve CI context (PR number/title/body/repo) from env + event payload.
         const ctx = resolvePrContext(deps.env, readFile);
@@ -36039,6 +36074,9 @@ async function runCi(deps) {
             durationMs,
             agent: manifest.name,
             prNumber: ctx.prNumber,
+            model: manifest.model,
+            manifestSha,
+            nodeVersion: process.version,
         });
         writeFile(deps.resultPath, `${JSON.stringify(artifact, null, 2)}\n`);
         // 7. Post per `post_as` (AC-24).
