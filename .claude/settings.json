@@ -1,4 +1,9 @@
 {
+  "permissions": {
+    "allow": [
+      "Read(~/.claude/plugins/cache/dev-digest-ai-marketplace/**)"
+    ]
+  },
   "enabledPlugins": {
     "sdd-engineering@dev-digest-ai-marketplace": true,
     "engineering-paved-path@dev-digest-ai-marketplace": true,
