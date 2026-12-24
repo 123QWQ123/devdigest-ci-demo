@@ -1,6 +1,7 @@
 import express from "express";
 import { usersRepo } from "./db.js";
 import { requestLogger } from "./middleware/requestLogger.js";
+import { filterUsersByName, readNameQuery } from "./userNameFilter.js";
 
 export const app = express();
 app.use(requestLogger);
@@ -9,9 +10,14 @@ app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
 });
 
-app.get("/api/users", async (_req, res) => {
+app.get("/api/users", async (req, res) => {
+  const query = readNameQuery(req.query.q);
+  if (!query.ok) {
+    res.status(400).json({ error: query.error });
+    return;
+  }
   const users = await usersRepo.list();
-  res.json(users);
+  res.json(query.term === undefined ? users : filterUsersByName(users, query.term));
 });
 
 app.get("/api/users/:id", async (req, res) => {

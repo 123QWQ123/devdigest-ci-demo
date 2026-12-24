@@ -1,5 +1,5 @@
 # Plan: Filter users by name on GET /api/users
-- Status: APPROVED
+- Status: DONE
 - Revision: 1
 - Spec: specs/2026-12-24-users-name-filter.md (SPEC-01)
 - Execution mode: multi-agent      (chosen by the user; see section 7 for the honest trade-off)
