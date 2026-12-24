@@ -23641,24 +23641,6 @@ const MemoryItem = types_objectType({
     confidence: types_numberType().min(0).max(1),
     sources: types_arrayType(MemorySource),
 });
-const MemoryStatus = types_enumType(['draft', 'confirmed', 'stale', 'revoked']);
-const MemoryOrigin = types_enumType(['user_decision', 'finding', 'incident', 'adr', 'eval_case']);
-/** A stored memory record (PDF L07 p.12), e.g. created by Learn on a finding. */
-const MemoryRecord = types_objectType({
-    id: types_stringType(),
-    content: types_stringType(),
-    scope: MemoryScope,
-    kind: MemoryKind,
-    status: MemoryStatus,
-    repo_id: types_stringType().nullable(),
-    author: types_stringType().nullable(),
-    origin: MemoryOrigin.nullable(),
-    /** The origin's id (a finding id when `origin` is `finding`). */
-    origin_ref: types_stringType().nullable(),
-    created_at: types_stringType(),
-});
-/** POST /findings/:id/learn — 201 when created, 200 when the finding was already learned. */
-const LearnFindingResponse = types_objectType({ memory: MemoryRecord });
 // ---- Skills ----
 const SkillType = types_enumType(['rubric', 'convention', 'security', 'custom']);
 // 'imported' = uploaded .md/.zip via the import preview (M2); treated as untrusted in the UI.
@@ -24939,8 +24921,6 @@ const MultiRunFinding = FindingRecord.extend({
     run_id: types_stringType(),
     agent_id: types_stringType().nullable(),
     agent_name: types_stringType(),
-    /** The memory record Learn created from this finding; null = not learned yet. */
-    learned_memory_id: types_stringType().nullable(),
 });
 /** One agent's result column in the multi-agent review. */
 const AgentColumn = types_objectType({
