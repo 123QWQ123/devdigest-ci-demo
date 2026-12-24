@@ -29,7 +29,7 @@ No critical or major finding is open. No fix round was needed.
 - R1-2 (minor): consider moving the name filter behind `usersRepo` when storage gains a real query. Plan section 8, choice 1.
 - Low-confidence architecture notes (not fixed, not asked): a unit test imports the helper directly, which the `test/` description in CLAUDE.md does not mention; `src/userNameFilter.ts` has a type-only import from `./db.js`. Both are judgement calls, not rule breaks.
 - The spec says `Status: approved` but `Revisions: None (draft)`. Check the spec's status line before setting it to `implemented`.
-- Plan-verifier: its FAIL verdict came from a denied Bash, not from a failing criterion. The orchestrator ran the checks; the verifier's per-AC mapping (tests named by AC-ID) was used for the final judgment. A rerun with Bash allowed would give verifier evidence directly.
+- Plan-verifier: its FAIL verdict came from a denied Bash, not from a failing criterion. The orchestrator ran the checks; the verifier's per-AC mapping (tests named by AC-ID) was used for the final judgment. See "Verification rerun" for the verifier's own evidence.
 - The existing dependency mismatch (`express ^4` runtime, `@types/express ^5`) is unchanged and was not touched by this run.
 
 ## Run summary
@@ -41,3 +41,8 @@ No critical or major finding is open. No fix round was needed.
 | Acceptance criteria | 11 of 11 covered by passing tests (plan-verifier evidence was incomplete because its Bash was denied; the mapping comes from its report and the orchestrator's test run) |
 | Checks | `npm run typecheck`: pass · `npm test`: pass (33 of 33 across 3 files) |
 | Commits | none |
+
+## Verification rerun
+On 2026-12-24 `sdd-engineering:plan-verifier` 1.0.0 ran again with Bash allowed, on commit e7c075c against base b5cd741.
+Verdict: PASS. 11 of 11 criteria met, 4 of 4 tasks met, no unplanned changes. It ran `npm run typecheck` (pass) and `npm test`
+(33 of 33) itself. The first FAIL came only from denied commands; the code did not change between the two runs.
